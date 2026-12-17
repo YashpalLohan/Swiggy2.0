@@ -1,0 +1,21 @@
+order_mode,delivery_fee,basket_value,skipped_due_to_fees,gate_wait_minutes,willingness_10,willingness_15,willingness_20,pain_point
+solo,35,180,yes,22,48,62,45,delivery fee
+squad,20,260,no,12,76,83,61,coordinating friends
+solo,35,140,yes,18,52,66,47,minimum order value
+squad,20,320,no,14,82,88,65,delivery fee
+solo,40,210,no,25,42,56,39,gate confusion
+solo,35,160,yes,20,59,70,48,delivery fee
+squad,20,290,no,11,79,86,63,coordinating friends
+solo,35,240,no,17,55,69,52,minimum order value
+squad,20,230,no,16,68,78,57,gate confusion
+solo,40,190,yes,28,38,51,36,delivery fee
+squad,20,350,no,10,85,91,69,delivery fee
+solo,35,150,yes,21,50,64,43,minimum order value
+squad,20,280,no,13,74,82,60,coordinating friends
+solo,35,220,no,19,61,72,51,gate confusion
+solo,40,170,yes,24,46,58,41,delivery fee
+squad,20,310,no,12,81,87,66,minimum order value
+solo,35,200,no,16,57,68,49,gate confusion
+squad,20,270,no,15,71,80,58,coordinating friends
+solo,35,145,yes,26,43,55,38,delivery fee
+squad,20,330,no,10,84,90,68,minimum order value

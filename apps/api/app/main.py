@@ -496,6 +496,17 @@ async def ops_metrics():
             "simulatedPoolEngine":True,"recentEvents":read_events()[-20:]}
 
 
+@app.get("/api/impact/defaults")
+async def impact_defaults():
+    return {"activeStudents":settings.campus_active_students,"squadSharePct":settings.squad_share_pct,
+            "soloOrdersPerStudent":settings.solo_orders_per_student,"squadOrdersPerStudent":settings.squad_orders_per_student,
+            "poolRatePct":settings.pool_rate_pct,"avgOrdersPerPooledDrop":settings.avg_orders_per_pooled_drop,
+            "avgBasket":settings.avg_basket,"soloDeliveryFee":settings.solo_delivery_fee,
+            "pooledDeliveryFee":settings.pooled_delivery_fee,"riderCostPerDrop":settings.rider_cost_per_drop,
+            "swiggyTakeRatePct":settings.swiggy_take_rate_pct,"dineoutBookingsPerSquad":settings.dineout_bookings_per_squad,
+            "pilotCampuses":settings.pilot_campuses,"pilotCostPerCampus":settings.pilot_cost_per_campus}
+
+
 @app.post("/api/demo/reset")
 async def reset_demo():
     global active_mode, active_adapter

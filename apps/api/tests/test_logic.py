@@ -205,3 +205,11 @@ def test_ops_metrics_include_simulation_note_and_assumptions():
     assert metrics["assumptions"]["soloDeliveryFee"] == 35
     assert metrics["poolRate"] >= 0
     assert metrics["heatmap"] and metrics["heatmap"][0]["hours"]
+
+
+def test_impact_defaults_come_from_assumptions_config():
+    defaults=TestClient(app).get("/api/impact/defaults").json()
+    assert defaults["activeStudents"]==12000
+    assert defaults["soloDeliveryFee"]==35
+    assert defaults["pooledDeliveryFee"]==20
+    assert defaults["riderCostPerDrop"]==45

@@ -28,6 +28,11 @@ The same server command is available as `make dev` where GNU Make is installed. 
 3. The run time-lapses pool and rider events, then opens Ops with **Behind the scenes · MCP calls** already open. Close the drawer to see the dashboard; use **Reset demo** to run it again.
 4. Demo traces are local mock-adapter calls. Discovered live tool schemas are not called, and pool batching, UPI, checkout, and tracking are simulated locally.
 
+## Planning tools
+
+- **Impact** (`/impact`) recalculates monthly orders, GMV, rider economics, fee savings, contribution margin, and payback from adjustable assumptions. Export the scenario as CSV or a slide-ready PNG. Model formulas are expandable on the page; defaults come from `apps/api/app/config.py` and `.env`.
+- **Research** (`/research`) maps uploaded CSV columns or loads the bundled `SAMPLE DATA` file. Survey rows, the column map, and the editable key insight are stored in browser local storage; no external services are called.
+
 Pool batching is simulated by this app's aggregator. Swiggy MCP does not provide pooled campus deliveries. Fee and rider figures in Ops are labelled assumptions.
 
 ## Environment
