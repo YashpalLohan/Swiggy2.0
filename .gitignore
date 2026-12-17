@@ -10,3 +10,4 @@ dist/
 *.tsbuildinfo
 playwright-report/
 test-results/
+/apps/api/mcp_schemas/*.json
