@@ -32,6 +32,11 @@ The same server command is available as `make dev` where GNU Make is installed. 
 
 - **Impact** (`/impact`) recalculates monthly orders, GMV, rider economics, fee savings, contribution margin, and payback from adjustable assumptions. Export the scenario as CSV or a slide-ready PNG. Model formulas are expandable on the page; defaults come from `apps/api/app/config.py` and `.env`.
 - **Research** (`/research`) maps uploaded CSV columns or loads the bundled `SAMPLE DATA` file. Survey rows, the column map, and the editable key insight are stored in browser local storage; no external services are called.
+- **Rider** (`/rider`) and **Restaurant** (`/restaurant`) are live stakeholder views of the shared Gate B batch. Use the header role switcher to move between Student, Captain, Rider, Restaurant, and Swiggy Ops.
+- Intent parsing supports English and Roman-script Hindi/Hinglish through a local deterministic fallback. The **Understood as** chips can be edited before saving; 31 parser phrases are kept in the API fixture file.
+- Use **Pitch mode** for the eight-step narration banner. Arrow keys move between steps; **Clean mode** hides MCP/demo development controls. Captions live in `apps/web/content/pitch-steps.ts`.
+- Closing a pool below the configured minimum switches it to a solo/small drop and recomputes member fees. Captains can exclude unpaid members after the window closes; changed item/fee shares reset payment only for affected members. Checkout is idempotent per pool.
+- Pilot lifecycle events are written to SQLite and summarized in Ops. Their payload contract is in [`docs/events.md`](docs/events.md).
 
 Pool batching is simulated by this app's aggregator. Swiggy MCP does not provide pooled campus deliveries. Fee and rider figures in Ops are labelled assumptions.
 

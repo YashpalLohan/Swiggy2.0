@@ -4,7 +4,7 @@ from app.logic.ranking import rank_restaurants, proposal_analysis
 from app.logic.pools import Pool, PoolEngine, PoolStatus
 from datetime import datetime, timezone, timedelta
 from fastapi.testclient import TestClient
-from app.main import app, pool_engine, payments, tracking_state, table_bookings
+from app.main import app, pool_engine, payments, pool_members, checkout_results, tracking_state, table_bookings, live_adapter
 from app.adapters.live import LiveMcpAdapter, McpCallError
 from app.logic.dineout import search_restaurants as search_dineout, book_table as reserve_table
 import asyncio
@@ -107,6 +107,9 @@ def test_cart_is_deterministic_and_fee_split_sums_exactly():
     assert with_platform["deliveryFee"] == 17
     assert with_platform["platformFee"] == 5
     assert with_platform["fees"] == sum(item["feeShare"] for item in with_platform["items"]) == 22
+    for member_count in range(2,9):
+        amounts=split_rupees(37,[100+i*13 for i in range(member_count)])
+        assert len(amounts)==member_count and sum(amounts)==37
 
 
 def test_pool_state_machine_locks_on_window_close_and_places_once():
@@ -117,6 +120,7 @@ def test_pool_state_machine_locks_on_window_close_and_places_once():
     assert pool.advance(now + timedelta(minutes=16)) == PoolStatus.LOCKED
     pool.place()
     assert pool.status == PoolStatus.PLACED
+    assert pool.solo_fallback is True
 
 
 def test_pool_groups_same_restaurant_and_gate_and_splits_savings():
@@ -143,6 +147,89 @@ def test_payment_collection_unlocks_checkout_only_after_everyone_pays():
         assert client.post(f"/api/pools/{pool_id}/payments", json={"memberId":member["id"]}).status_code == 200
     assert client.post(f"/api/pools/{pool_id}/close-window").json()["pool"]["status"] == "locked"
     assert client.post(f"/api/pools/{pool_id}/checkout").json()["pool"]["status"] == "placed"
+    repeated=client.post(f"/api/pools/{pool_id}/checkout")
+    assert repeated.status_code==200 and repeated.json()["confirmation"]=="Simulated checkout complete"
+
+
+def test_pool_small_drop_fallback_recomputes_fees_and_resets_payment_status():
+    client=TestClient(app)
+    pool_engine.pools.clear();payments.clear();pool_members.clear();checkout_results.clear()
+    squad_members=members()
+    from app.logic.cart import build_cart
+    cart=build_cart(RESTAURANTS[0],squad_members,20,5)
+    created=client.post("/api/pools",json={"restaurantId":"r1","gateId":"gate-b","squadId":"squad-42","cart":cart,"members":squad_members})
+    pool_id=created.json()["pool"]["id"]
+    client.post(f"/api/pools/{pool_id}/payments",json={"memberId":"m1","paid":True})
+    closed=client.post(f"/api/pools/{pool_id}/close-window").json()
+    assert closed["pool"]["soloFallback"] is True and closed["pool"]["savings"]==0
+    assert "fees were recomputed" in closed["pool"]["notice"].lower()
+    assert all(paid is False for paid in closed["payments"].values())
+    updated=pool_engine.get(pool_id).orders[0]["cart"]
+    assert updated["deliveryFee"]==35 and updated["fees"]==40
+
+
+def test_captain_can_exclude_unpaid_member_and_recompute_only_changed_shares():
+    client=TestClient(app)
+    pool_engine.pools.clear();payments.clear();pool_members.clear()
+    squad_members=members();cart=__import__("app.logic.cart",fromlist=["build_cart"]).build_cart(RESTAURANTS[0],squad_members,20,5)
+    pool_id=client.post("/api/pools",json={"restaurantId":"r1","gateId":"gate-b","squadId":"squad-42","cart":cart,"members":squad_members}).json()["pool"]["id"]
+    for member in squad_members[:3]:client.post(f"/api/pools/{pool_id}/payments",json={"memberId":member["id"],"paid":True})
+    excluded=client.post(f"/api/pools/{pool_id}/exclude-member",json={"memberId":"m4"})
+    assert excluded.status_code==200 and "affected fee shares were recomputed" in excluded.json()["notice"]
+    assert set(excluded.json()["payments"])=={"m1","m2","m3"}
+    assert all(paid is False for paid in excluded.json()["payments"].values())
+    assert sum(order["memberCount"] for order in pool_engine.get(pool_id).orders)==3
+
+
+def test_member_intent_change_rebuilds_cart_and_resets_only_changed_payments():
+    client=TestClient(app)
+    pool_engine.pools.clear();payments.clear();pool_members.clear()
+    squad_members=members();cart=__import__("app.logic.cart",fromlist=["build_cart"]).build_cart(RESTAURANTS[0],squad_members,20,5)
+    pool_id=client.post("/api/pools",json={"restaurantId":"r1","gateId":"gate-b","squadId":"squad-42","cart":cart,"members":squad_members}).json()["pool"]["id"]
+    for member in squad_members:client.post(f"/api/pools/{pool_id}/payments",json={"memberId":member["id"],"paid":True})
+    previous={line["memberId"]:line for line in pool_engine.get(pool_id).orders[0]["cart"]["items"]}
+    updated_intent={**squad_members[0]["parsedIntent"],"maxPrice":180,"mustHave":["crispy"]}
+    response=client.post(f"/api/pools/{pool_id}/member-intent",json={"memberId":"m1","parsedIntent":updated_intent})
+    assert response.status_code==200
+    revised={line["memberId"]:line for line in response.json()["cart"]["items"]}
+    assert revised["m1"]["item"]["id"]!="i1"
+    for member_id,line in revised.items():
+        unchanged=line["total"]==previous[member_id]["total"] and line["item"]["id"]==previous[member_id]["item"]["id"]
+        assert response.json()["payments"][member_id] is unchanged
+
+
+def test_mock_closed_or_out_of_stock_restaurant_is_removed_with_reason():
+    client=TestClient(app)
+    client.post("/api/demo/reset")
+    squad_members=client.get("/api/seed").json()["squad"]["members"]
+    client.post("/api/demo/restaurant-availability",json={"restaurantId":"r1","available":False,"reason":"out_of_stock"})
+    result=client.post("/api/proposal",json={"members":squad_members}).json()
+    assert result["proposals"][0]["restaurant"]["id"]=="r2"
+    assert any(row["restaurant"]=="Curry Leaf Kitchen" and "out of stock" in row["reason"] for row in result["hardFilterResults"])
+    client.post("/api/demo/restaurant-availability",json={"restaurantId":"r1","available":True})
+
+
+def test_analytics_lifecycle_events_are_typed_and_read_by_ops():
+    client=TestClient(app)
+    client.post("/api/demo/reset")
+    member=members()[0]
+    client.post("/api/intents",json={"memberId":member["id"],"text":"paneer under 200"})
+    client.post("/api/proposal",json={"members":members()})
+    summary=client.get("/api/ops/metrics").json()["analyticsSummary"]
+    assert summary["squad_created"]>=1
+    assert summary["intent_submitted"]>=1
+    assert summary["proposal_viewed"]>=1
+
+
+def test_expired_mcp_session_returns_reauth_signal_without_touching_squad(monkeypatch):
+    client=TestClient(app)
+    before=client.get("/api/seed").json()["squad"]["id"]
+    async def expired(*args,**kwargs):
+        raise McpCallError("Swiggy MCP sign-in expired",status=401)
+    monkeypatch.setattr(live_adapter,"call_capability",expired)
+    response=client.post("/api/mcp/read",json={"server":"dineout","tool":"search_restaurants_dineout","arguments":{}})
+    assert response.status_code==401 and response.json()["detail"]["needsAuth"] is True
+    assert client.get("/api/seed").json()["squad"]["id"]==before
 
 
 def test_live_adapter_uses_discovered_schema_and_structured_result(monkeypatch, tmp_path):
@@ -213,3 +300,21 @@ def test_impact_defaults_come_from_assumptions_config():
     assert defaults["soloDeliveryFee"]==35
     assert defaults["pooledDeliveryFee"]==20
     assert defaults["riderCostPerDrop"]==45
+
+
+def test_stakeholder_views_share_pool_and_update_prep_and_handover():
+    client=TestClient(app)
+    pool_engine.pools.clear();payments.clear();tracking_state.clear();table_bookings.clear()
+    created=client.post("/api/pools",json={"restaurantId":"r1","gateId":"gate-b","squadId":"squad-42","cart":{"total":700,"items":[{"memberName":"Aarav","item":{"name":"Paneer Tikka Rice Bowl"},"subtotal":199}]},"members":members(),"demoMode":True}).json()
+    pool_id=created["pool"]["id"]
+    client.post(f"/api/pools/{pool_id}/time-lapse")
+    client.post(f"/api/pools/{pool_id}/time-lapse")
+    snapshot=client.get("/api/stakeholder/batches").json()
+    batch=next(row for row in snapshot["batches"] if row["poolId"]==pool_id)
+    assert batch["orderCount"]==3 and batch["dropPoint"]=="Gate B · Library Road"
+    assert all(len(order["handoverCode"])==4 for order in batch["orders"])
+    assert {row["item"] for row in batch["packingSlip"]}>={"Paneer Tikka Rice Bowl","Chicken Dum Biryani"}
+    changed=client.post(f"/api/stakeholder/{pool_id}/handover",json={"squadId":"squad-42","handedOver":True})
+    assert next(order for order in changed.json()["batches"][0]["orders"] if order["squadId"]=="squad-42")["handedOver"] is True
+    prep=client.post(f"/api/stakeholder/{pool_id}/prep",json={"action":"extend"}).json()["batches"][0]["prep"]
+    assert prep["status"]=="delayed" and prep["extensionMinutes"]==5

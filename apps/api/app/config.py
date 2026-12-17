@@ -23,6 +23,7 @@ class Settings:
     dineout_bookings_per_squad: float = float(os.getenv("DINEOUT_BOOKINGS_PER_SQUAD", "0.6"))
     pilot_campuses: int = int(os.getenv("PILOT_CAMPUSES", "3"))
     pilot_cost_per_campus: int = int(os.getenv("PILOT_COST_PER_CAMPUS", "250000"))
+    minimum_pool_orders: int = int(os.getenv("MINIMUM_POOL_ORDERS", "2"))
     mcp_access_token: str = os.getenv("MCP_ACCESS_TOKEN", "")
     mcp_redirect_uri: str = os.getenv("MCP_REDIRECT_URI", "http://localhost:8000/api/mcp/auth/callback")
     database_url: str = os.getenv("DATABASE_URL", "sqlite:///./swiggy_squad.db")

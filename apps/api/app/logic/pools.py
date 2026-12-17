@@ -22,9 +22,14 @@ class Pool:
     orders: list[dict] = field(default_factory=list)
     solo_fee: int = 35
     pooled_fee: int = 20
+    minimum_orders: int = 2
+    solo_fallback: bool = False
+    fallback_recomputed: bool = False
 
     @property
     def savings(self) -> int:
+        if self.solo_fallback:
+            return 0
         order_count = sum(order.get("memberCount", 1) for order in self.orders)
         return max(0, order_count * self.solo_fee - self.pooled_fee)
 
@@ -43,6 +48,7 @@ class Pool:
         now = now or datetime.now(timezone.utc)
         if self.status == PoolStatus.OPEN and now >= self.window_end:
             self.status = PoolStatus.LOCKED
+            self.solo_fallback = len(self.orders) < self.minimum_orders
         return self.status
 
     def place(self) -> None:
@@ -52,10 +58,11 @@ class Pool:
 
 
 class PoolEngine:
-    def __init__(self, solo_fee: int = 35, pooled_fee: int = 20, max_size: int = 8):
+    def __init__(self, solo_fee: int = 35, pooled_fee: int = 20, max_size: int = 8, minimum_orders: int = 2):
         self.solo_fee = solo_fee
         self.pooled_fee = pooled_fee
         self.max_size = max_size
+        self.minimum_orders = minimum_orders
         self.pools: dict[str, Pool] = {}
 
     def open_or_get(self, restaurant_id: str, gate_id: str, order: dict, now: datetime | None = None) -> Pool:
@@ -65,7 +72,7 @@ class PoolEngine:
             if pool.restaurant_id == restaurant_id and pool.gate_id == gate_id and pool.status == PoolStatus.OPEN and pool.window_end > now:
                 pool.join(order, now, self.max_size)
                 return pool
-        pool = Pool(str(uuid4()), restaurant_id, gate_id, now, now + timedelta(minutes=15), solo_fee=self.solo_fee, pooled_fee=self.pooled_fee)
+        pool = Pool(str(uuid4()), restaurant_id, gate_id, now, now + timedelta(minutes=15), solo_fee=self.solo_fee, pooled_fee=self.pooled_fee, minimum_orders=self.minimum_orders)
         pool.join(order, now, self.max_size)
         self.pools[pool.id] = pool
         return pool
