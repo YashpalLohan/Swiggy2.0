@@ -1,6 +1,6 @@
 from app.logic.cart import build_cart, split_rupees
 from app.logic.intents import fallback_parse, parse_intent, parse_intent_async
-from app.logic.ranking import rank_restaurants
+from app.logic.ranking import rank_restaurants, proposal_analysis
 from app.logic.pools import Pool, PoolEngine, PoolStatus
 from datetime import datetime, timezone, timedelta
 from fastapi.testclient import TestClient
@@ -73,6 +73,28 @@ def test_ranking_returns_top_three_and_excludes_unsatisfied_diet():
     assert ranked and len(ranked) <= 3
     impossible = [{**members()[0], "parsedIntent": {**members()[0]["parsedIntent"], "diet": "jain"}}]
     assert rank_restaurants([RESTAURANTS[0]], impossible) == []
+
+
+def test_proposal_explains_weighted_score_and_diet_hard_filter():
+    result=proposal_analysis(RESTAURANTS,members())
+    assert result["proposals"]
+    breakdown=result["proposals"][0]["breakdown"]
+    assert round(sum(item["weight"] for item in breakdown.values()),2)==1
+    assert round(sum(item["points"] for item in breakdown.values()),4)==result["proposals"][0]["score"]
+    impossible=[{**members()[0],"parsedIntent":{**members()[0]["parsedIntent"],"diet":"jain"}}]
+    filtered=proposal_analysis([RESTAURANTS[0]],impossible)
+    assert not filtered["proposals"] and "diet constraint" in filtered["hardFilterResults"][0]["reason"]
+
+
+def test_cart_comparison_reconciles_solo_and_pooled_fee_totals():
+    client=TestClient(app)
+    response=client.post("/api/cart",json={"restaurantId":"r1","members":members()})
+    assert response.status_code==200
+    cart=response.json(); comparison=cart["comparison"]
+    assert comparison["pooled"]["total"]==cart["total"]
+    assert comparison["solo"]["total"]==cart["subtotal"]+4*(35+5)
+    assert comparison["savingsTotal"]==comparison["solo"]["total"]-comparison["pooled"]["total"]
+    assert comparison["pooled"]["riderTrips"]==1 and comparison["solo"]["riderTrips"]==4
 
 
 def test_cart_is_deterministic_and_fee_split_sums_exactly():

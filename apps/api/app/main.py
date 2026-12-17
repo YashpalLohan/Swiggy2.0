@@ -5,7 +5,7 @@ from .adapters.mock import MockMcpAdapter
 from .config import settings
 from .logic.cart import build_cart
 from .logic.llm import parse_from_environment
-from .logic.ranking import rank_restaurants
+from .logic.ranking import rank_restaurants, proposal_analysis
 from .seed import CAMPUS, RESTAURANTS, SQUAD
 from .logic.pools import PoolEngine
 from .adapters.live import LiveMcpAdapter, McpCallError, SERVER_URLS
@@ -205,7 +205,9 @@ async def preview_intent(body: dict):
 async def proposal(body: ProposalRequest):
     started=time.perf_counter()
     if active_mode=="mock": log_mock_call("food","mock.search_restaurants",started)
-    return {"proposals": rank_restaurants(RESTAURANTS, body.members)}
+    result=proposal_analysis(RESTAURANTS, body.members)
+    result["dataSource"]="mock.search_restaurants" if active_mode=="mock" else "local mock catalog (live proposal mapping unavailable)"
+    return result
 
 
 @app.post("/api/cart")
@@ -216,6 +218,18 @@ async def cart(body: CartRequest):
         raise HTTPException(404, "Restaurant not found")
     try:
         result=build_cart(restaurant, body.members, settings.pooled_delivery_fee, settings.platform_fee)
+        solo_delivery_total=len(body.members)*settings.solo_delivery_fee
+        solo_platform_total=len(body.members)*settings.platform_fee
+        result["comparison"]={
+            "solo":{"deliveryFeePerStudent":settings.solo_delivery_fee,"platformFeePerStudent":settings.platform_fee,
+                    "total":result["subtotal"]+solo_delivery_total+solo_platform_total,
+                    "perStudentTotals":[line["subtotal"]+settings.solo_delivery_fee+settings.platform_fee for line in result["items"]],
+                    "expectedGateWaitMinutes":0,"riderTrips":len(body.members)},
+            "pooled":{"deliveryFeePerStudent":round(settings.pooled_delivery_fee/max(1,len(body.members))),
+                      "platformFeePerStudent":round(settings.platform_fee/max(1,len(body.members))),
+                      "total":result["total"],"perStudentTotals":[line["total"] for line in result["items"]],
+                      "expectedGateWaitMinutes":SQUAD.windowMinutes,"riderTrips":1},
+            "savingsTotal":result["subtotal"]+solo_delivery_total+solo_platform_total-result["total"]}
         if active_mode=="mock":
             log_mock_call("food","mock.get_restaurant_menu",started)
             log_mock_call("food","mock.update_food_cart",started)
