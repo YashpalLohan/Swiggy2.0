@@ -22,8 +22,13 @@ export default function Home() {
   const [apiOnline, setApiOnline] = useState(true);
   const [pool, setPool] = useState<any>(null);
   const [payments, setPayments] = useState<Record<string,boolean>>({});
+  const [mcpMode, setMcpMode] = useState<"mock"|"live">("mock");
+  const [mcpConnected, setMcpConnected] = useState(false);
+  const [mcpTools, setMcpTools] = useState<Record<string,any[]>>({});
+  const [mcpNotice, setMcpNotice] = useState("");
 
   useEffect(() => { fetch(`${API}/api/seed`).then(r => { if (!r.ok) throw Error(); return r.json(); }).then(data => { setSquad(data.squad); setCampus(data.campus); setMembers(data.squad.members); setText(data.squad.members[0]?.intentText ?? ""); }).catch(() => { setApiOnline(false); setError("We couldn’t load the demo squad. Check that the local API is running, then refresh."); }); }, []);
+  useEffect(() => { fetch(`${API}/api/mcp/status`).then(r=>r.json()).then(data=>{setMcpMode(data.mode);setMcpConnected(data.authenticated);setMcpTools(data.tools??{});}).catch(()=>{}); }, []);
   const allReady = members.length > 0 && members.every(m => m.status === "intent_submitted");
   const selected = proposals[0];
 
@@ -56,10 +61,29 @@ export default function Home() {
     try { const data=await fetch(`${API}/api/pools/${pool.id}/${path}`,{method:"POST",headers:{"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})}).then(r=>{if(!r.ok)throw Error();return r.json()}); setPool(data.pool); if(data.payments)setPayments(data.payments); }
     catch { setError("That pool action didn’t go through. Please try again."); }
   }
+  async function switchToMock() {
+    await fetch(`${API}/api/mcp/mock`,{method:"POST"});
+    setMcpMode("mock"); setMcpNotice("This step is ready in mock mode. You can retry it now."); setError("");
+  }
+  async function connectLive() {
+    setMcpNotice("");
+    try {
+      await fetch(`${API}/api/mcp/live`,{method:"POST"}); setMcpMode("live");
+      if (mcpConnected) { await discoverTools(); return; }
+      const data=await fetch(`${API}/api/mcp/auth/start`,{method:"POST"}).then(r=>{if(!r.ok)throw Error();return r.json()});
+      window.location.href=data.authorizeUrl;
+    } catch { setMcpNotice("Live sign-in could not start. The local redirect URI may need Swiggy allowlisting."); }
+  }
+  async function discoverTools() {
+    try { const response=await fetch(`${API}/api/mcp/discover`,{method:"POST"}); const data=await response.json(); if(!response.ok)throw Error(data.detail?.message??"Could not discover tools"); setMcpTools(data.tools); setMcpConnected(true); setMcpNotice("Swiggy MCP tools discovered from the signed-in account."); }
+    catch (e) { setMcpNotice(e instanceof Error?e.message:"Live MCP is unavailable."); }
+  }
   const color = useMemo(()=>["bg-amber-100","bg-pink-100","bg-sky-100","bg-violet-100"],[ ]);
 
   return <main className="mx-auto min-h-screen max-w-5xl px-5 py-8 md:px-10">
-    <header className="flex items-center justify-between"><a href="#" className="flex items-center gap-3"><span className="grid h-11 w-11 place-items-center rounded-2xl bg-swiggy text-xl font-black text-white">S</span><span><b>Swiggy Squad</b><small className="block text-xs text-stone-500">Campus orders, together</small></span></a><span className="rounded-full bg-orange-100 px-3 py-1 text-xs font-bold text-orange-800">MOCK</span></header>
+    <header className="flex items-center justify-between"><a href="#" className="flex items-center gap-3"><span className="grid h-11 w-11 place-items-center rounded-2xl bg-swiggy text-xl font-black text-white">S</span><span><b>Swiggy Squad</b><small className="block text-xs text-stone-500">Campus orders, together</small></span></a><div className="flex items-center gap-2"><span className={`rounded-full px-3 py-1 text-xs font-bold ${mcpMode==="live"?"bg-green-100 text-green-800":"bg-orange-100 text-orange-800"}`}>{mcpMode==="live"?"LIVE MCP":"MOCK"}</span><button onClick={mcpMode==="mock"?connectLive:switchToMock} className="rounded-full border border-stone-300 px-3 py-1.5 text-xs font-bold">{mcpMode==="mock"?"Connect live":"Switch to mock"}</button></div></header>
+    {mcpNotice&&<div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-sky-50 p-3 text-sm text-sky-900">{mcpNotice}{mcpMode==="live"&&<button onClick={switchToMock} className="font-bold underline">Switch to mock for this step</button>}</div>}
+    {mcpMode==="live"&&<section className="mt-4 rounded-2xl border border-green-200 bg-white p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-bold text-green-900">Swiggy MCP · separate Food, Instamart and Dineout servers</p><p className="text-xs text-stone-500">{mcpConnected?Object.values(mcpTools).flat().length+" tools discovered from your session":"Sign in to discover this account’s tools"}</p></div><button onClick={mcpConnected?discoverTools:connectLive} className="rounded-lg bg-green-800 px-3 py-2 text-xs font-bold text-white">{mcpConnected?"Refresh schemas":"Sign in & discover"}</button></div></section>}
     <nav aria-label="Order progress" className="my-7 flex flex-wrap gap-2 text-xs font-semibold">{(["room","proposal","cart","pool"] as const).map((s,i)=><div key={s} className={`rounded-full px-3 py-2 ${stage===s?"bg-stone-900 text-white":i<(["room","proposal","cart","pool"] as const).indexOf(stage)?"bg-green-100 text-green-800":"bg-stone-100 text-stone-500"}`}>{i+1}. {s==="room"?"Squad room":s==="proposal"?"Agent picks":s==="cart"?"Cart & split":"Gate pool"}</div>)}</nav>
     {!squad && apiOnline ? <section aria-label="Loading squad" className="animate-pulse rounded-3xl bg-white p-8"><div className="h-8 w-1/2 rounded bg-stone-200"/><div className="mt-6 h-36 rounded bg-stone-100"/></section> : null}
     {error && <div role="alert" className="mb-5 flex items-center justify-between rounded-xl bg-red-50 p-4 text-sm text-red-800">{error}<button onClick={()=>{setError("");location.reload()}} className="ml-3 font-bold underline">Retry</button></div>}

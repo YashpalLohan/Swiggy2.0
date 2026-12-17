@@ -1,4 +1,8 @@
 import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 
 class Settings:
@@ -8,6 +12,8 @@ class Settings:
     pooled_delivery_fee: int = int(os.getenv("POOLED_DELIVERY_FEE", "20"))
     rider_cost_per_drop: int = int(os.getenv("RIDER_COST_PER_DROP", "45"))
     avg_basket: int = int(os.getenv("AVG_BASKET", "250"))
+    mcp_access_token: str = os.getenv("MCP_ACCESS_TOKEN", "")
+    mcp_redirect_uri: str = os.getenv("MCP_REDIRECT_URI", "http://localhost:8000/api/mcp/auth/callback")
 
 
 settings = Settings()

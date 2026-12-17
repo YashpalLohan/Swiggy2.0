@@ -5,6 +5,8 @@ from app.logic.pools import Pool, PoolEngine, PoolStatus
 from datetime import datetime, timezone, timedelta
 from fastapi.testclient import TestClient
 from app.main import app, pool_engine, payments
+from app.adapters.live import LiveMcpAdapter, McpCallError
+import asyncio
 from app.seed import RESTAURANTS, SQUAD
 
 
@@ -78,3 +80,20 @@ def test_payment_collection_unlocks_checkout_only_after_everyone_pays():
         assert client.post(f"/api/pools/{pool_id}/payments", json={"memberId":member["id"]}).status_code == 200
     assert client.post(f"/api/pools/{pool_id}/close-window").json()["pool"]["status"] == "locked"
     assert client.post(f"/api/pools/{pool_id}/checkout").json()["pool"]["status"] == "placed"
+
+
+def test_live_adapter_uses_discovered_schema_and_structured_result(monkeypatch, tmp_path):
+    live = LiveMcpAdapter(schema_dir=tmp_path)
+    live.tools["food"]["search_restaurants"] = {"name":"search_restaurants", "inputSchema":{
+        "type":"object", "properties":{"query":{"type":"string"}}, "required":["query"]}}
+    async def fake_request(server, method, params=None):
+        assert server == "food" and method == "tools/call"
+        return {"structuredContent":{"restaurants":[{"id":"rest-1"}]}}
+    monkeypatch.setattr(live, "_request", fake_request)
+    result = asyncio.run(live.call_capability("food", "search_restaurants", {"query":"dosa"}))
+    assert result["restaurants"][0]["id"] == "rest-1"
+    try:
+        asyncio.run(live.call_capability("food", "search_restaurants", {"wrong":"arg"}))
+        assert False, "invalid schema arguments must fail before network calls"
+    except McpCallError as error:
+        assert error.status == 422

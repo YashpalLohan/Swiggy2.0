@@ -8,15 +8,35 @@ from .logic.intents import parse_intent
 from .logic.ranking import rank_restaurants
 from .seed import RESTAURANTS, SQUAD
 from .logic.pools import PoolEngine
+from .adapters.live import LiveMcpAdapter, McpCallError, SERVER_URLS
+from .adapters.oauth import SwiggyOAuth
 from datetime import datetime, timezone, timedelta
 from fastapi import HTTPException
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
 app = FastAPI(title="Swiggy Squad API", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allow_methods=["*"], allow_headers=["*"])
 adapter = MockMcpAdapter()
+live_adapter = LiveMcpAdapter(settings.mcp_access_token)
+oauth = SwiggyOAuth(settings.mcp_redirect_uri)
+active_mode = "mock"
+active_adapter = adapter
 pool_engine = PoolEngine(settings.solo_delivery_fee, settings.pooled_delivery_fee)
 payments: dict[str, dict[str, bool]] = {}
+
+
+@app.on_event("startup")
+async def configure_adapter():
+    global active_mode, active_adapter
+    if settings.mcp_mode.lower() == "live":
+        active_mode, active_adapter = "live", live_adapter
+        if live_adapter.token:
+            try:
+                await live_adapter.discover_all()
+            except McpCallError:
+                # Keep the API available so the UI can offer re-auth or mock fallback.
+                pass
 
 
 class IntentRequest(BaseModel):
@@ -46,7 +66,7 @@ class PaymentRequest(BaseModel):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "adapter": settings.mcp_mode}
+    return {"status": "ok", "adapter": active_mode}
 
 
 @app.get("/api/seed")
@@ -56,7 +76,75 @@ async def seed():
 
 @app.get("/api/restaurants")
 async def restaurants(q: str = ""):
-    return await adapter.search_restaurants(q)
+    try:
+        return await active_adapter.search_restaurants(q)
+    except McpCallError as exc:
+        raise HTTPException(exc.status, {"message":str(exc), "retryWithMock":exc.retry_with_mock, "needsAuth":exc.status==401}) from exc
+
+
+@app.get("/api/mcp/status")
+async def mcp_status():
+    return {"mode":active_mode, "servers":list(SERVER_URLS), "tools":live_adapter.public_tools(), "calls":live_adapter.calls,
+            "authenticated":bool(live_adapter.token), "schemasDiscovered":{k:bool(v) for k,v in live_adapter.tools.items()}}
+
+
+@app.post("/api/mcp/discover")
+async def mcp_discover():
+    try:
+        tools=await live_adapter.discover_all()
+        return {"tools":tools, "calls":live_adapter.calls}
+    except McpCallError as exc:
+        raise HTTPException(exc.status, {"message":str(exc), "retryWithMock":exc.retry_with_mock, "needsAuth":exc.status==401}) from exc
+
+
+@app.post("/api/mcp/mock")
+async def use_mock():
+    global active_mode, active_adapter
+    active_mode, active_adapter = "mock", adapter
+    return {"mode":active_mode}
+
+
+@app.post("/api/mcp/live")
+async def use_live():
+    global active_mode, active_adapter
+    active_mode, active_adapter = "live", live_adapter
+    return {"mode":active_mode}
+
+
+@app.post("/api/mcp/auth/start")
+async def start_auth():
+    try:
+        return {"authorizeUrl":await oauth.begin()}
+    except Exception as exc:
+        raise HTTPException(502, "Could not start Swiggy OAuth. Check your local redirect URI allowlisting.") from exc
+
+
+@app.get("/api/mcp/auth/callback")
+async def auth_callback(code: str, state: str):
+    global active_mode, active_adapter
+    try:
+        live_adapter.set_token(await oauth.finish(code, state))
+        await live_adapter.discover_all()
+        active_mode, active_adapter = "live", live_adapter
+        return RedirectResponse("http://localhost:3000/?mcp=connected")
+    except Exception as exc:
+        return RedirectResponse("http://localhost:3000/?mcp=error")
+
+
+READ_ONLY_TOOLS = {"food":{"search_restaurants", "get_restaurant_menu", "get_addresses", "get_food_cart"},
+                   "dineout":{"search_restaurants_dineout", "get_restaurant_details", "get_available_slots"},
+                   "instamart":set()}
+
+
+@app.post("/api/mcp/read")
+async def mcp_read(body: dict):
+    server, tool_name, arguments = body.get("server"), body.get("tool"), body.get("arguments", {})
+    if server not in READ_ONLY_TOOLS or tool_name not in READ_ONLY_TOOLS[server]:
+        raise HTTPException(403, "Only discovered read-only tools are enabled in this milestone")
+    try:
+        return await live_adapter.call_capability(server, tool_name, arguments)
+    except McpCallError as exc:
+        raise HTTPException(exc.status, {"message":str(exc), "retryWithMock":exc.retry_with_mock, "needsAuth":exc.status==401}) from exc
 
 
 @app.post("/api/intents")
