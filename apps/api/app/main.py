@@ -13,13 +13,14 @@ from .adapters.oauth import SwiggyOAuth
 from datetime import datetime, timezone, timedelta
 from fastapi import HTTPException
 from fastapi.responses import RedirectResponse
+from contextlib import asynccontextmanager
 from .logic.dineout import search_restaurants as mock_dineout_search, book_table as mock_book_table
 from .db import init_db, log_event, read_events
+from datetime import datetime, timezone
+from uuid import uuid4
 import time
 from pydantic import BaseModel
 
-app = FastAPI(title="Swiggy Squad API", version="0.1.0")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allow_methods=["*"], allow_headers=["*"])
 adapter = MockMcpAdapter()
 live_adapter = LiveMcpAdapter(settings.mcp_access_token)
 oauth = SwiggyOAuth(settings.mcp_redirect_uri)
@@ -29,10 +30,20 @@ pool_engine = PoolEngine(settings.solo_delivery_fee, settings.pooled_delivery_fe
 payments: dict[str, dict[str, bool]] = {}
 tracking_state: dict[str, dict[str, float]] = {}
 table_bookings: list[dict] = []
+mock_calls: list[dict] = []
 
 
-@app.on_event("startup")
-async def configure_adapter():
+def log_mock_call(server: str, tool: str, started: float, ok: bool = True, error: str | None = None):
+    record={"id":str(uuid4()),"server":server,"tool":tool,"latencyMs":round((time.perf_counter()-started)*1000),
+            "ok":ok,"timestamp":datetime.now(timezone.utc).isoformat()}
+    if error:
+        record["error"]=error
+    mock_calls.append(record)
+    del mock_calls[:-100]
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     global active_mode, active_adapter
     init_db()
     if not read_events("seed"):
@@ -45,6 +56,11 @@ async def configure_adapter():
             except McpCallError:
                 # Keep the API available so the UI can offer re-auth or mock fallback.
                 pass
+    yield
+
+
+app = FastAPI(title="Swiggy Squad API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allow_methods=["*"], allow_headers=["*"])
 
 
 class IntentRequest(BaseModel):
@@ -79,20 +95,27 @@ async def health():
 
 @app.get("/api/seed")
 async def seed():
-    return await adapter.get_seed_data()
+    started=time.perf_counter()
+    result=await adapter.get_seed_data()
+    log_mock_call("food","mock.get_seed_data",started)
+    return result
 
 
 @app.get("/api/restaurants")
 async def restaurants(q: str = ""):
+    started=time.perf_counter()
     try:
-        return await active_adapter.search_restaurants(q)
+        result=await active_adapter.search_restaurants(q)
+        if active_mode=="mock": log_mock_call("food","mock.search_restaurants",started)
+        return result
     except McpCallError as exc:
         raise HTTPException(exc.status, {"message":str(exc), "retryWithMock":exc.retry_with_mock, "needsAuth":exc.status==401}) from exc
 
 
 @app.get("/api/mcp/status")
 async def mcp_status():
-    return {"mode":active_mode, "servers":list(SERVER_URLS), "tools":live_adapter.public_tools(), "calls":live_adapter.calls,
+    calls=sorted([*live_adapter.calls,*mock_calls],key=lambda row:row["timestamp"])
+    return {"mode":active_mode, "servers":list(SERVER_URLS), "tools":live_adapter.public_tools(), "calls":calls[-100:],
             "authenticated":bool(live_adapter.token), "schemasDiscovered":{k:bool(v) for k,v in live_adapter.tools.items()}}
 
 
@@ -166,16 +189,23 @@ async def submit_intent(body: IntentRequest):
 
 @app.post("/api/proposal")
 async def proposal(body: ProposalRequest):
+    started=time.perf_counter()
+    if active_mode=="mock": log_mock_call("food","mock.search_restaurants",started)
     return {"proposals": rank_restaurants(RESTAURANTS, body.members)}
 
 
 @app.post("/api/cart")
 async def cart(body: CartRequest):
+    started=time.perf_counter()
     restaurant = next((r for r in RESTAURANTS if r["id"] == body.restaurantId), None)
     if restaurant is None:
         raise HTTPException(404, "Restaurant not found")
     try:
-        return build_cart(restaurant, body.members, settings.pooled_delivery_fee)
+        result=build_cart(restaurant, body.members, settings.pooled_delivery_fee)
+        if active_mode=="mock":
+            log_mock_call("food","mock.get_restaurant_menu",started)
+            log_mock_call("food","mock.update_food_cart",started)
+        return result
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -320,7 +350,10 @@ async def dineout_restaurants(q: str = "", party_size: int = 4, budget: int = 50
             return [row for row in restaurants if not estimate(row) or estimate(row) <= budget]
         except McpCallError as exc:
             raise HTTPException(exc.status, {"message":str(exc),"retryWithMock":exc.retry_with_mock,"needsAuth":exc.status==401}) from exc
-    return mock_dineout_search(q, party_size, budget)
+    started=time.perf_counter()
+    results=mock_dineout_search(q, party_size, budget)
+    log_mock_call("dineout","mock.search_restaurants_dineout",started)
+    return results
 
 
 @app.get("/api/dineout/{restaurant_id}/slots")
@@ -337,7 +370,10 @@ async def dineout_slots(restaurant_id: str, date: str, party_size: int = 4):
         raise HTTPException(404, "Restaurant not found")
     if restaurant["capacity"] < party_size:
         return {"slots":[]}
-    return {"restaurantId":restaurant_id,"date":date,"slots":[{"slotId":f"{restaurant_id}-{t}","time":t,"available":restaurant["capacity"]} for t in TIMES]}
+    started=time.perf_counter()
+    result={"restaurantId":restaurant_id,"date":date,"slots":[{"slotId":f"{restaurant_id}-{t}","time":t,"available":restaurant["capacity"]} for t in TIMES]}
+    log_mock_call("dineout","mock.get_available_slots",started)
+    return result
 
 
 @app.post("/api/dineout/book")
@@ -352,9 +388,36 @@ async def dineout_book(body: dict):
         except McpCallError as exc:
             raise HTTPException(exc.status,{"message":str(exc),"retryWithMock":exc.retry_with_mock,"needsAuth":exc.status==401}) from exc
     try:
+        started=time.perf_counter()
         booking=mock_book_table(body["restaurantId"],body["slotId"],int(body["partySize"]),int(body["budget"]),True)
+        log_mock_call("dineout","mock.book_table",started)
         table_bookings.append(booking)
         log_event("table_booking", booking["id"], booking)
         return booking
     except (ValueError, KeyError) as exc:
         raise HTTPException(422,str(exc)) from exc
+
+
+@app.get("/api/ops/metrics")
+async def ops_metrics():
+    pool_events=read_events("pool")
+    delivery_events=read_events("delivery")
+    latest={}
+    for event in pool_events:
+        latest[event["entityId"]]=event["payload"]
+    delivered_ids={event["entityId"] for event in delivery_events if event["payload"].get("status")=="delivered"}
+    delivered=[latest[pid] for pid in delivered_ids if pid in latest]
+    if delivered:
+        members=sum(sum(order.get("memberCount",1) for order in p.get("orders",[])) for p in delivered)
+        metrics={"poolRate":100,"avgFeeSaved":round(sum(p.get("savingsPerStudent",0) for p in delivered)/len(delivered)),
+                 "costPerDeliveredOrder":settings.rider_cost_per_drop,"ordersPerStudent":round(len(delivered)/max(1,members),2),
+                 "deliveredOrders":len(delivered),"source":"recorded demo events"}
+    else:
+        metrics={"poolRate":74,"avgFeeSaved":31,"costPerDeliveredOrder":45,"ordersPerStudent":1.4,
+                 "deliveredOrders":0,"source":"illustrative demo baseline"}
+    hours=["18:00","19:00","20:00","21:00"]
+    gates=["Gate A","Gate B","Gate C"]
+    heat=[{"gate":gate,"hours":[{"hour":hour,"orders":(index+1)*(gindex+1) if gate=="Gate B" else max(0,2-gindex) if hour=="19:00" else 0} for index,hour in enumerate(hours)]} for gindex,gate in enumerate(gates)]
+    return {**metrics,"heatmap":heat,"assumptions":{"soloDeliveryFee":settings.solo_delivery_fee,"pooledDeliveryFee":settings.pooled_delivery_fee,
+            "riderCostPerDrop":settings.rider_cost_per_drop,"avgBasket":settings.avg_basket},
+            "simulatedPoolEngine":True,"recentEvents":read_events()[-20:]}

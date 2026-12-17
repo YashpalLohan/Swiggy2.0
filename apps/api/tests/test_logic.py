@@ -135,3 +135,11 @@ def test_squad_table_booking_and_mock_tracking_journey():
     for _ in range(4):
         tracked = client.post(f"/api/tracking/{pool_id}/time-lapse").json()
     assert tracked["status"] == "delivered"
+
+
+def test_ops_metrics_include_simulation_note_and_assumptions():
+    metrics = TestClient(app).get("/api/ops/metrics").json()
+    assert metrics["simulatedPoolEngine"] is True
+    assert metrics["assumptions"]["soloDeliveryFee"] == 35
+    assert metrics["poolRate"] >= 0
+    assert metrics["heatmap"] and metrics["heatmap"][0]["hours"]
