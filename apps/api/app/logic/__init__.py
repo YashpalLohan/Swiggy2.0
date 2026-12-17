@@ -1,0 +1,1 @@
+"""Deterministic squad ordering logic."""
