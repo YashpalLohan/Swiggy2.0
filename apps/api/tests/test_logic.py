@@ -1,6 +1,10 @@
 from app.logic.cart import build_cart, split_rupees
 from app.logic.intents import fallback_parse, parse_intent
 from app.logic.ranking import rank_restaurants
+from app.logic.pools import Pool, PoolEngine, PoolStatus
+from datetime import datetime, timezone, timedelta
+from fastapi.testclient import TestClient
+from app.main import app, pool_engine, payments
 from app.seed import RESTAURANTS, SQUAD
 
 
@@ -38,3 +42,39 @@ def test_cart_is_deterministic_and_fee_split_sums_exactly():
     assert sum(x["feeShare"] for x in cart["items"]) == 17
     assert cart == build_cart(RESTAURANTS[0], members(), 17)
     assert split_rupees(3, [1, 1, 1]) == [1, 1, 1]
+
+
+def test_pool_state_machine_locks_on_window_close_and_places_once():
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    pool = Pool("p1", "r1", "gate-b", now, now + timedelta(minutes=15))
+    pool.join({"squadId": "s1"}, now)
+    assert pool.status == PoolStatus.OPEN
+    assert pool.advance(now + timedelta(minutes=16)) == PoolStatus.LOCKED
+    pool.place()
+    assert pool.status == PoolStatus.PLACED
+
+
+def test_pool_groups_same_restaurant_and_gate_and_splits_savings():
+    engine = PoolEngine(solo_fee=35, pooled_fee=20)
+    first = engine.open_or_get("r1", "gate-b", {"squadId":"s1"})
+    second = engine.open_or_get("r1", "gate-b", {"squadId":"s2"})
+    assert first.id == second.id
+    assert first.savings == 50
+    separate = engine.open_or_get("r2", "gate-b", {"squadId":"s3"})
+    assert separate.id != first.id
+
+
+def test_payment_collection_unlocks_checkout_only_after_everyone_pays():
+    pool_engine.pools.clear()
+    payments.clear()
+    client = TestClient(app)
+    squad_members = [m.model_dump() for m in SQUAD.members]
+    created = client.post("/api/pools", json={"restaurantId":"r1", "gateId":"gate-b", "squadId":"squad-42", "cart":{"total":700}, "members":squad_members})
+    assert created.status_code == 200
+    pool_id = created.json()["pool"]["id"]
+    assert created.json()["pool"]["savings"] == 120
+    assert client.post(f"/api/pools/{pool_id}/checkout").status_code == 409
+    for member in squad_members:
+        assert client.post(f"/api/pools/{pool_id}/payments", json={"memberId":member["id"]}).status_code == 200
+    assert client.post(f"/api/pools/{pool_id}/close-window").json()["pool"]["status"] == "locked"
+    assert client.post(f"/api/pools/{pool_id}/checkout").json()["pool"]["status"] == "placed"
