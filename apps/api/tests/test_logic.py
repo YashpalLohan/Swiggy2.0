@@ -8,6 +8,8 @@ from app.main import app, pool_engine, payments, tracking_state, table_bookings
 from app.adapters.live import LiveMcpAdapter, McpCallError
 from app.logic.dineout import search_restaurants as search_dineout, book_table as reserve_table
 import asyncio
+import json
+from pathlib import Path
 from app.seed import RESTAURANTS, SQUAD
 
 
@@ -21,6 +23,29 @@ def test_fallback_parser_extracts_price_diet_and_food():
     assert parsed.maxPrice == 190
     assert "paneer" in parsed.mustHave
     assert parsed.spice == "mild"
+
+
+def test_hinglish_parser_fixtures_cover_english_hindi_and_mixed_phrases():
+    fixtures=json.loads((Path(__file__).parent/"fixtures"/"hinglish_intents.json").read_text(encoding="utf-8"))
+    assert len(fixtures)>=30
+    for fixture in fixtures:
+        parsed=fallback_parse(fixture["text"])
+        for field in ("diet","maxPrice","spice","mood"):
+            if field in fixture:
+                assert getattr(parsed,field)==fixture[field], f"{fixture['label']}: {field}"
+        for field in ("avoid","mustHave","cuisines"):
+            if field in fixture:
+                actual=getattr(parsed,field)
+                assert set(fixture[field]).issubset(actual), f"{fixture['label']}: {field} got {actual}"
+
+
+def test_intent_preview_is_rule_based_and_member_can_correct_chips():
+    client=TestClient(app)
+    preview=client.post("/api/intents/preview",json={"text":"spicy veg under 150"}).json()["intent"]
+    assert preview["diet"]=="veg" and preview["maxPrice"]==150 and preview["spice"]=="hot"
+    result=client.post("/api/intents",json={"memberId":"m1","text":"spicy veg under 150","overrides":{**preview,"spice":"mild","maxPrice":140}})
+    assert result.status_code==200
+    assert result.json()["parsedIntent"]["spice"]=="mild" and result.json()["parsedIntent"]["maxPrice"]==140
 
 
 def test_parser_retries_once_then_falls_back():

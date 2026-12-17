@@ -70,6 +70,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allo
 class IntentRequest(BaseModel):
     memberId: str
     text: str
+    overrides: dict | None = None
 
 
 class ProposalRequest(BaseModel):
@@ -189,7 +190,15 @@ async def submit_intent(body: IntentRequest):
     if member is None:
         raise HTTPException(404, "Squad member not found")
     parsed = await parse_from_environment(body.text, member.diet)
+    if body.overrides:
+        parsed = type(parsed).model_validate({**parsed.model_dump(), **body.overrides})
     return {"memberId": body.memberId, "intentText": body.text, "parsedIntent": parsed.model_dump(), "status": "intent_submitted"}
+
+
+@app.post("/api/intents/preview")
+async def preview_intent(body: dict):
+    from .logic.intents import fallback_parse
+    return {"intent":fallback_parse(str(body.get("text", "")), str(body.get("diet", "veg"))).model_dump()}
 
 
 @app.post("/api/proposal")
