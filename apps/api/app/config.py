@@ -14,6 +14,7 @@ class Settings:
     avg_basket: int = int(os.getenv("AVG_BASKET", "250"))
     mcp_access_token: str = os.getenv("MCP_ACCESS_TOKEN", "")
     mcp_redirect_uri: str = os.getenv("MCP_REDIRECT_URI", "http://localhost:8000/api/mcp/auth/callback")
+    database_url: str = os.getenv("DATABASE_URL", "sqlite:///./swiggy_squad.db")
 
 
 settings = Settings()

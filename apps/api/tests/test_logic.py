@@ -4,8 +4,9 @@ from app.logic.ranking import rank_restaurants
 from app.logic.pools import Pool, PoolEngine, PoolStatus
 from datetime import datetime, timezone, timedelta
 from fastapi.testclient import TestClient
-from app.main import app, pool_engine, payments
+from app.main import app, pool_engine, payments, tracking_state, table_bookings
 from app.adapters.live import LiveMcpAdapter, McpCallError
+from app.logic.dineout import search_restaurants as search_dineout, book_table as reserve_table
 import asyncio
 from app.seed import RESTAURANTS, SQUAD
 
@@ -97,3 +98,40 @@ def test_live_adapter_uses_discovered_schema_and_structured_result(monkeypatch, 
         assert False, "invalid schema arguments must fail before network calls"
     except McpCallError as error:
         assert error.status == 422
+
+
+def test_dineout_filters_by_party_size_and_per_head_budget():
+    matches = search_dineout("North Indian", party_size=4, budget=500)
+    assert matches and all(r["capacity"] >= 4 and r["perHeadEstimate"] <= 500 for r in matches)
+
+
+def test_squad_table_requires_explicit_confirmation():
+    try:
+        reserve_table("d4", "d4-19:00", 4, 500, False)
+        assert False, "table booking must require explicit confirmation"
+    except ValueError as error:
+        assert "Explicit confirmation" in str(error)
+
+
+def test_squad_table_booking_and_mock_tracking_journey():
+    client = TestClient(app)
+    tables = client.get("/api/dineout/restaurants", params={"q":"North Indian", "party_size":4, "budget":500}).json()
+    assert [table["id"] for table in tables] == ["d4"]
+    slots = client.get("/api/dineout/d4/slots", params={"date":"2026-12-17", "party_size":4}).json()["slots"]
+    assert slots[0]["slotId"] == "d4-19:00"
+    assert client.post("/api/dineout/book", json={"confirmed":False}).status_code == 409
+    booked = client.post("/api/dineout/book", json={"confirmed":True,"restaurantId":"d4","slotId":"d4-19:00","partySize":4,"budget":500})
+    assert booked.status_code == 200 and booked.json()["status"] == "confirmed"
+
+    pool_engine.pools.clear(); payments.clear(); tracking_state.clear(); table_bookings.clear()
+    members_data = [m.model_dump() for m in SQUAD.members]
+    created = client.post("/api/pools", json={"restaurantId":"r1","gateId":"gate-b","squadId":"squad-42","cart":{"total":700},"members":members_data}).json()
+    pool_id = created["pool"]["id"]
+    for member in members_data:
+        client.post(f"/api/pools/{pool_id}/payments", json={"memberId":member["id"]})
+    client.post(f"/api/pools/{pool_id}/close-window")
+    assert client.post(f"/api/pools/{pool_id}/checkout").status_code == 200
+    assert client.get(f"/api/tracking/{pool_id}").json()["status"] == "confirmed"
+    for _ in range(4):
+        tracked = client.post(f"/api/tracking/{pool_id}/time-lapse").json()
+    assert tracked["status"] == "delivered"

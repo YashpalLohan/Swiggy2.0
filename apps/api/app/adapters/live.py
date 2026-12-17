@@ -124,7 +124,8 @@ class LiveMcpAdapter(McpAdapter):
             message = content[0].get("text", "MCP tool failed") if content else "MCP tool failed"
             raise McpCallError(message)
         if result.get("structuredContent") is not None:
-            return result["structuredContent"]
+            structured = result["structuredContent"]
+            return structured.get("data", structured) if isinstance(structured, dict) else structured
         content = result.get("content", [])
         if content and content[0].get("text"):
             try:
