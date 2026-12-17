@@ -24,10 +24,9 @@ The same server command is available as `make dev` where GNU Make is installed. 
 ## Demo recording
 
 1. Open http://localhost:3000 at a 390px mobile viewport.
-2. Use **Demo mode · OFF** to start the scripted cravings, or **Reset demo** to return to the initial squad.
-3. Pick a restaurant, join the Gate B pool, mark each simulated UPI payment, advance the pool window, and explicitly confirm checkout.
-4. Use tracking time-lapse to advance the rider journey. The pool window time-lapse adds two simulated squads.
-5. Open **Squad Table** for Dineout, or **Ops** for performance and economics. Open **Behind the scenes · MCP calls** to show tool traces.
+2. Use **Demo mode · OFF** to run the complete scripted journey: member cravings, one cart, simulated UPI collection, two squads joining the Gate B pool, checkout, delivery tracking, a Dineout booking, and Ops.
+3. The run time-lapses pool and rider events, then opens Ops with **Behind the scenes · MCP calls** already open. Close the drawer to see the dashboard; use **Reset demo** to run it again.
+4. Demo traces are local mock-adapter calls. Discovered live tool schemas are not called, and pool batching, UPI, checkout, and tracking are simulated locally.
 
 Pool batching is simulated by this app's aggregator. Swiggy MCP does not provide pooled campus deliveries. Fee and rider figures in Ops are labelled assumptions.
 
