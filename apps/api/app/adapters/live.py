@@ -101,10 +101,13 @@ class LiveMcpAdapter(McpAdapter):
         (self.schema_dir / f"{server}.json").write_text(json.dumps({"server": server, "endpoint": SERVER_URLS[server], "tools": tools}, indent=2), encoding="utf-8")
         return tools
 
-    async def discover_all(self) -> dict[str, list[dict[str, Any]]]:
+    async def discover_all(self) -> dict[str, Any]:
         results = {}
         for server in SERVER_URLS:
-            results[server] = await self.discover_server(server)
+            try:
+                results[server] = await self.discover_server(server)
+            except McpCallError as exc:
+                results[server] = {"error":str(exc),"status":exc.status}
         return results
 
     async def call_capability(self, server: str, tool_name: str, arguments: dict[str, Any]) -> Any:

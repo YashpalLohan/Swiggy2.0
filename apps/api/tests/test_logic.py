@@ -1,5 +1,5 @@
 from app.logic.cart import build_cart, split_rupees
-from app.logic.intents import fallback_parse, parse_intent
+from app.logic.intents import fallback_parse, parse_intent, parse_intent_async
 from app.logic.ranking import rank_restaurants
 from app.logic.pools import Pool, PoolEngine, PoolStatus
 from datetime import datetime, timezone, timedelta
@@ -32,6 +32,17 @@ def test_parser_retries_once_then_falls_back():
     assert attempts == [0, 1]
 
 
+def test_async_structured_parser_retries_once_then_validates():
+    attempts=[]
+    async def provider(text,attempt):
+        attempts.append(attempt)
+        if attempt==0:
+            return {"bad":"shape"}
+        return {"cuisines":["south Indian"],"diet":"veg","maxPrice":150,"spice":"mild","avoid":[],"mustHave":["dosa"],"mood":"comfort"}
+    result=asyncio.run(parse_intent_async("mild dosa under 150",llm=provider))
+    assert result.diet=="veg" and result.maxPrice==150 and attempts==[0,1]
+
+
 def test_ranking_returns_top_three_and_excludes_unsatisfied_diet():
     ranked = rank_restaurants(RESTAURANTS, members())
     assert ranked and len(ranked) <= 3
@@ -45,6 +56,10 @@ def test_cart_is_deterministic_and_fee_split_sums_exactly():
     assert sum(x["feeShare"] for x in cart["items"]) == 17
     assert cart == build_cart(RESTAURANTS[0], members(), 17)
     assert split_rupees(3, [1, 1, 1]) == [1, 1, 1]
+    with_platform = build_cart(RESTAURANTS[0], members(), 17, 5)
+    assert with_platform["deliveryFee"] == 17
+    assert with_platform["platformFee"] == 5
+    assert with_platform["fees"] == sum(item["feeShare"] for item in with_platform["items"]) == 22
 
 
 def test_pool_state_machine_locks_on_window_close_and_places_once():

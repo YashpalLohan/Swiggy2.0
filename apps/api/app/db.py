@@ -3,7 +3,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlmodel import Field, Session, SQLModel, create_engine, select
+from sqlmodel import Field, Session, SQLModel, create_engine, select, delete
 
 
 class StoredEvent(SQLModel, table=True):
@@ -48,3 +48,11 @@ def read_events(entity_type: str | None = None) -> list[dict]:
         return [{"id":e.id,"entityType":e.entity_type,"entityId":e.entity_id,
                  "payload":json.loads(e.payload),"createdAt":e.created_at.isoformat()}
                 for e in session.exec(query).all()]
+
+
+def clear_events() -> None:
+    if not _initialized:
+        init_db()
+    with Session(engine) as session:
+        session.exec(delete(StoredEvent))
+        session.commit()

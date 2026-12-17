@@ -1,4 +1,5 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+from typing import Literal
 
 
 class DomainModel(BaseModel):
@@ -20,9 +21,9 @@ class Campus(DomainModel):
 
 class Intent(DomainModel):
     cuisines: list[str]
-    diet: str
-    maxPrice: int
-    spice: str
+    diet: Literal["veg", "nonveg", "egg", "jain"]
+    maxPrice: int = Field(ge=0)
+    spice: Literal["mild", "medium", "hot"]
     avoid: list[str]
     mustHave: list[str]
     mood: str
@@ -32,7 +33,7 @@ class Member(DomainModel):
     id: str
     name: str
     upiHandle: str
-    diet: str
+    diet: Literal["veg", "nonveg", "egg", "jain"]
     intentText: str
     parsedIntent: Intent
     status: str

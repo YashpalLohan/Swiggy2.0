@@ -1,7 +1,16 @@
 {
   "name": "swiggy-squad",
   "private": true,
-  "scripts": { "dev": "concurrently -k -n api,web -c yellow,cyan \"npm:dev:api\" \"npm:dev:web\"", "dev:api": "cd apps/api && python -m uvicorn app.main:app --reload --port 8000", "dev:web": "pnpm --filter @swiggy-squad/web dev" },
-  "devDependencies": { "concurrently": "^9.1.2", "pnpm": "^9.15.4" },
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c yellow,cyan \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "cd apps/api && python -m uvicorn app.main:app --reload --port 8000",
+    "dev:web": "pnpm --filter @swiggy-squad/web dev",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "concurrently": "^9.1.2",
+    "pnpm": "^9.15.4"
+  },
   "packageManager": "pnpm@9.15.4"
 }

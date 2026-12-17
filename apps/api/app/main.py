@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .adapters.mock import MockMcpAdapter
 from .config import settings
 from .logic.cart import build_cart
-from .logic.intents import parse_intent
+from .logic.llm import parse_from_environment
 from .logic.ranking import rank_restaurants
 from .seed import CAMPUS, RESTAURANTS, SQUAD
 from .logic.pools import PoolEngine
@@ -15,11 +15,14 @@ from fastapi import HTTPException
 from fastapi.responses import RedirectResponse
 from contextlib import asynccontextmanager
 from .logic.dineout import search_restaurants as mock_dineout_search, book_table as mock_book_table
-from .db import init_db, log_event, read_events
+from .db import init_db, log_event, read_events, clear_events
 from datetime import datetime, timezone
 from uuid import uuid4
 import time
+import asyncio
+import json
 from pydantic import BaseModel
+from fastapi.responses import StreamingResponse
 
 adapter = MockMcpAdapter()
 live_adapter = LiveMcpAdapter(settings.mcp_access_token)
@@ -31,6 +34,7 @@ payments: dict[str, dict[str, bool]] = {}
 tracking_state: dict[str, dict[str, float]] = {}
 table_bookings: list[dict] = []
 mock_calls: list[dict] = []
+pool_demo_queue: dict[str, list[dict]] = {}
 
 
 def log_mock_call(server: str, tool: str, started: float, ok: bool = True, error: str | None = None):
@@ -82,6 +86,7 @@ class PoolRequest(BaseModel):
     squadId: str
     cart: dict
     members: list[dict]
+    demoMode: bool = False
 
 class PaymentRequest(BaseModel):
     memberId: str
@@ -183,7 +188,7 @@ async def submit_intent(body: IntentRequest):
     member = next((m for m in SQUAD.members if m.id == body.memberId), None)
     if member is None:
         raise HTTPException(404, "Squad member not found")
-    parsed = parse_intent(body.text, member.diet)
+    parsed = await parse_from_environment(body.text, member.diet)
     return {"memberId": body.memberId, "intentText": body.text, "parsedIntent": parsed.model_dump(), "status": "intent_submitted"}
 
 
@@ -201,7 +206,7 @@ async def cart(body: CartRequest):
     if restaurant is None:
         raise HTTPException(404, "Restaurant not found")
     try:
-        result=build_cart(restaurant, body.members, settings.pooled_delivery_fee)
+        result=build_cart(restaurant, body.members, settings.pooled_delivery_fee, settings.platform_fee)
         if active_mode=="mock":
             log_mock_call("food","mock.get_restaurant_menu",started)
             log_mock_call("food","mock.update_food_cart",started)
@@ -217,7 +222,7 @@ def pool_view(pool):
             "secondsRemaining": remaining, "status": pool.status.value, "orders": pool.orders,
             "savings": pool.savings,
             "savingsPerStudent": round(pool.savings / max(1, sum(o.get("memberCount", 1) for o in pool.orders))),
-            "soloFee": settings.solo_delivery_fee, "pooledFee": settings.pooled_delivery_fee}
+            "soloFee": settings.solo_delivery_fee, "pooledFee": settings.pooled_delivery_fee,"platformFee":settings.platform_fee}
 
 
 @app.post("/api/pools")
@@ -228,6 +233,11 @@ async def create_pool(body: PoolRequest):
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     payments.setdefault(pool.id, {m["id"]: False for m in body.members})
+    if body.demoMode:
+        pool_demo_queue[pool.id]=[
+            {"squadId":"demo-north-hall","squadName":"North Hall · Floor 2","memberCount":3,"cart":{"restaurantId":body.restaurantId,"total":520}},
+            {"squadId":"demo-design-club","squadName":"Design Club","memberCount":5,"cart":{"restaurantId":body.restaurantId,"total":890}},
+        ]
     log_event("pool", pool.id, pool_view(pool))
     return {"pool": pool_view(pool), "payments": payments[pool.id]}
 
@@ -239,6 +249,23 @@ async def get_pool(pool_id: str):
         raise HTTPException(404, "Pool not found")
     pool.advance()
     return {"pool": pool_view(pool), "payments": payments.get(pool_id, {})}
+
+
+@app.get("/api/pools/{pool_id}/stream")
+async def pool_stream(pool_id: str):
+    async def updates():
+        while True:
+            pool=pool_engine.get(pool_id)
+            if pool is None:
+                yield "event: error\ndata: {\"message\":\"Pool not found\"}\n\n"
+                break
+            pool.advance()
+            payload={"pool":pool_view(pool),"payments":payments.get(pool_id,{})}
+            yield f"event: pool\ndata: {json.dumps(payload)}\n\n"
+            if pool.status.value in {"placed","delivered"}:
+                break
+            await asyncio.sleep(1)
+    return StreamingResponse(updates(),media_type="text/event-stream",headers={"Cache-Control":"no-cache","X-Accel-Buffering":"no"})
 
 
 @app.post("/api/pools/{pool_id}/payments")
@@ -261,6 +288,12 @@ async def time_lapse(pool_id: str):
     pool = pool_engine.get(pool_id)
     if pool is None:
         raise HTTPException(404, "Pool not found")
+    queue=pool_demo_queue.get(pool_id, [])
+    if queue and pool.status.value=="open":
+        try:
+            pool.join(queue.pop(0), max_size=pool_engine.max_size)
+        except ValueError:
+            pass
     pool.window_end -= timedelta(minutes=5)
     pool.advance()
     log_event("pool", pool.id, pool_view(pool))
@@ -323,6 +356,23 @@ async def get_tracking(pool_id: str):
         pool.status = type(pool.status).DELIVERED
         log_event("delivery", pool_id, view)
     return view
+
+
+@app.get("/api/tracking/{pool_id}/stream")
+async def tracking_stream(pool_id: str):
+    pool=pool_engine.get(pool_id)
+    if pool is None or pool.status.value not in {"placed","delivered"}:
+        raise HTTPException(409,"Tracking begins after checkout confirmation")
+    async def updates():
+        while True:
+            view=tracking_view(pool_id)
+            yield f"event: tracking\ndata: {json.dumps(view)}\n\n"
+            if view["status"]=="delivered":
+                pool.status=type(pool.status).DELIVERED
+                log_event("delivery",pool_id,view)
+                break
+            await asyncio.sleep(2)
+    return StreamingResponse(updates(),media_type="text/event-stream",headers={"Cache-Control":"no-cache","X-Accel-Buffering":"no"})
 
 
 @app.post("/api/tracking/{pool_id}/time-lapse")
@@ -419,5 +469,15 @@ async def ops_metrics():
     gates=["Gate A","Gate B","Gate C"]
     heat=[{"gate":gate,"hours":[{"hour":hour,"orders":(index+1)*(gindex+1) if gate=="Gate B" else max(0,2-gindex) if hour=="19:00" else 0} for index,hour in enumerate(hours)]} for gindex,gate in enumerate(gates)]
     return {**metrics,"heatmap":heat,"assumptions":{"soloDeliveryFee":settings.solo_delivery_fee,"pooledDeliveryFee":settings.pooled_delivery_fee,
-            "riderCostPerDrop":settings.rider_cost_per_drop,"avgBasket":settings.avg_basket},
+            "platformFee":settings.platform_fee,"riderCostPerDrop":settings.rider_cost_per_drop,"avgBasket":settings.avg_basket},
             "simulatedPoolEngine":True,"recentEvents":read_events()[-20:]}
+
+
+@app.post("/api/demo/reset")
+async def reset_demo():
+    global active_mode, active_adapter
+    pool_engine.pools.clear(); payments.clear(); tracking_state.clear(); table_bookings.clear(); mock_calls.clear(); pool_demo_queue.clear()
+    clear_events()
+    log_event("seed", SQUAD.id, {"campus":CAMPUS.model_dump(),"squad":SQUAD.model_dump()})
+    active_mode, active_adapter = "mock", adapter
+    return await adapter.get_seed_data()

@@ -1,32 +1,81 @@
 # Swiggy Squad
 
-Demo prototype for campus group ordering with pooled gate delivery.
+Campus group ordering with a shared campus-gate delivery, simulated UPI collection, and a Dineout flow for groups.
 
-## Setup
+> Prototype for Swiggy Food for Thought 2.0; not for public distribution
+
+## Run locally
 
 Requirements: Node.js 20+, pnpm 9+, Python 3.11+.
 
-```sh
-cp .env.example .env
+```powershell
+Copy-Item .env.example .env
 pnpm install
 python -m venv apps/api/.venv
-# activate the virtual environment, then:
+.\apps\api\.venv\Scripts\Activate.ps1
 pip install -r apps/api/requirements.txt
-make dev
+npm run dev
 ```
 
-Open http://localhost:3000. The API is at http://localhost:8000/docs. M1 uses a deterministic mock adapter; no Swiggy credentials or network calls are required.
+The same server command is available as `make dev` where GNU Make is installed. The web app runs at http://localhost:3000; FastAPI docs run at http://localhost:8000/docs.
 
-## Environment
-
-`MCP_MODE=mock|live` selects the adapter (M1 currently implements mock only). `ALLOW_REAL_ORDERS` gates any future live checkout. `LLM_PROVIDER` and `LLM_API_KEY` are reserved for the provider-agnostic parser. `NEXT_PUBLIC_API_URL` points the web app to FastAPI.
-
-## Architecture
-
-`apps/web` is the Next.js App Router frontend. `apps/api` is the FastAPI service and owns domain seed data and the adapter interface. `packages/shared-types` holds TypeScript API/domain contracts. The adapter boundary lets later milestones swap seeded data for MCP-backed calls. The pooled delivery engine is a product simulation and will be labelled as such in Ops.
+`MCP_MODE=mock` is the default. The entire demo works on localhost in mock mode and makes no Swiggy network calls. The mock adapter supplies the campus, four students, nearby restaurants and menus.
 
 ## Demo recording
 
-Use mock mode, start both apps with `make dev`, and record the local browser at 390px mobile width or desktop. Later milestones add the full timed demo flow and reset controls.
+1. Open http://localhost:3000 at a 390px mobile viewport.
+2. Use **Demo mode · OFF** to start the scripted cravings, or **Reset demo** to return to the initial squad.
+3. Pick a restaurant, join the Gate B pool, mark each simulated UPI payment, advance the pool window, and explicitly confirm checkout.
+4. Use tracking time-lapse to advance the rider journey. The pool window time-lapse adds two simulated squads.
+5. Open **Squad Table** for Dineout, or **Ops** for performance and economics. Open **Behind the scenes · MCP calls** to show tool traces.
 
-Prototype for Swiggy Food for Thought 2.0; not for public distribution
+Pool batching is simulated by this app's aggregator. Swiggy MCP does not provide pooled campus deliveries. Fee and rider figures in Ops are labelled assumptions.
+
+## Environment
+
+| Variable | Purpose |
+| --- | --- |
+| `MCP_MODE` | `mock` or `live`; mock is the default |
+| `MCP_ACCESS_TOKEN` | Optional server-side bearer token for a live session; leave empty to use the UI OAuth flow |
+| `MCP_REDIRECT_URI` | Local OAuth callback, default `http://localhost:8000/api/mcp/auth/callback`; this exact URI may need Swiggy allowlisting |
+| `ALLOW_REAL_ORDERS` | Defaults to `false`; live Dineout booking is blocked unless explicitly set to `true` |
+| `LLM_PROVIDER`, `LLM_API_KEY` | Optional provider name and secret for structured intent parsing; without them the deterministic rules parser is used |
+| `LLM_BASE_URL`, `LLM_MODEL` | Optional OpenAI-compatible chat-completions endpoint and model name for the selected provider |
+| `DATABASE_URL` | SQLModel database URL; default `sqlite:///./swiggy_squad.db` |
+| `SOLO_DELIVERY_FEE` | Assumed solo delivery fee in rupees, default 35 |
+| `POOLED_DELIVERY_FEE` | Assumed pooled fee per drop in rupees, default 20 |
+| `PLATFORM_FEE` | Assumed platform fee shared by the squad cart in rupees, default 5 |
+| `RIDER_COST_PER_DROP` | Assumed rider cost per drop in rupees, default 45 |
+| `AVG_BASKET` | Assumed average basket in rupees, default 250 |
+
+### Switching to live Swiggy MCP
+
+Swiggy Food, Instamart and Dineout are separate MCP servers. With `MCP_MODE=live`, the API initializes each server independently, lists tools available to that signed-in account, and writes discovered schemas to `apps/api/mcp_schemas/{food,instamart,dineout}.json`. Tool arguments are validated against those schemas. The app uses the official Streamable HTTP JSON-RPC transport and logs each call in the MCP drawer.
+
+Click **Connect live** to begin OAuth 2.1 PKCE. The callback URI must match exactly and may require allowlisting by Swiggy. OAuth tokens remain server-side in process memory and are never written to disk or committed. A 401 asks for re-authentication; the header offers **Switch to mock** for the current step. Restart the API after changing `.env` values.
+
+Read-only tools include Food restaurant search/menu/address/cart reads and Dineout restaurant/slot search. The live Dineout booking action requires the user to confirm the selected restaurant, time and party size, and is blocked until `ALLOW_REAL_ORDERS=true`. Food live checkout is not enabled in this prototype; the showcased checkout and tracking journey is simulated.
+
+## Tests
+
+```powershell
+pytest -q
+pnpm --filter @swiggy-squad/web exec tsc --noEmit
+pnpm --filter @swiggy-squad/web build
+npm run test:e2e
+```
+
+The Playwright happy path runs at 390px and covers timed intents, restaurant choice, fee split, pool payment gate, tracking, table booking and Ops.
+
+## Architecture
+
+- `apps/web` is a mobile-first Next.js App Router UI with squad room, agent proposal, split cart, gate pool, tracking, Dineout table booking, Ops and MCP call drawer.
+- `apps/api` is a FastAPI service with SSE streams for pool and rider updates. `McpAdapter` separates `MockMcpAdapter` from `LiveMcpAdapter`. The live adapter discovers per-user tools and validates calls with JSON Schema; OAuth PKCE and token state stay in the API process.
+- `apps/api/app/logic` contains schema-validated structured intent parsing with one retry and deterministic fallback, group-fit ranking, exact rupee fee allocation, the pool state machine, and mock Dineout search/booking.
+- `apps/api/app/db.py` stores campus and order lifecycle events in SQLite through SQLModel. Runtime state is deliberately seeded for the local demo.
+- `packages/shared-types` contains frontend domain contracts.
+- Gate pooling is an app-owned simulator keyed by restaurant, gate and time window; it is not represented as a Swiggy MCP capability.
+
+## Local-only use
+
+This prototype is intended to run locally. Do not deploy it publicly or commit `.env` files or tokens.

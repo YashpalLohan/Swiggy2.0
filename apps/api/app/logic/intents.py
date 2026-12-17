@@ -1,4 +1,5 @@
 import re
+import inspect
 from typing import Any
 
 from pydantic import ValidationError
@@ -33,5 +34,23 @@ def parse_intent(text: str, diet: str = "veg", llm: Any = None) -> Intent:
                 raw = json.loads(raw)
             return Intent.model_validate(raw)
         except (ValueError, TypeError, ValidationError, KeyError):
+            continue
+    return fallback_parse(text, diet)
+
+
+async def parse_intent_async(text: str, diet: str = "veg", llm: Any = None) -> Intent:
+    """Async structured parser with one retry, then a deterministic local fallback."""
+    if llm is None:
+        return fallback_parse(text, diet)
+    for attempt in range(2):
+        try:
+            raw = llm(text, attempt=attempt)
+            if inspect.isawaitable(raw):
+                raw = await raw
+            if isinstance(raw, str):
+                import json
+                raw = json.loads(raw)
+            return Intent.model_validate(raw)
+        except Exception:
             continue
     return fallback_parse(text, diet)
