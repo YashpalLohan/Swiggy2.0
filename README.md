@@ -21,7 +21,7 @@ The same server command is available as `make dev` where GNU Make is installed. 
 
 ## Deploy the demo
 
-The Vercel app is only the Next.js frontend. The API in `apps/api` must also be running for squad data, table search, and the full demo journey. To deploy it on Render, create a Blueprint from this repository using `render.yaml`. After Render finishes, copy the API URL (for example, `https://swiggy-squad-api.onrender.com`) into the Vercel project's **Settings → Environment Variables** as `NEXT_PUBLIC_API_URL`, with no trailing slash, then redeploy the frontend. The Render blueprint allows requests from `https://swiggy20-eight.vercel.app`; update its `WEB_ORIGINS` value if the Vercel domain changes. Keep `MCP_MODE=mock` for the network-free demo.
+The Vercel deployment uses two services from the root `vercel.json`: Next.js in `apps/web` and FastAPI in `apps/api`. The `/api/*` rewrite sends API calls to FastAPI on the same origin, so `NEXT_PUBLIC_API_URL` can stay unset in production. After changing the service configuration, redeploy the project on Vercel and check `https://<your-domain>/health`; it should return `{"status":"ok","adapter":"mock"}`. Keep `MCP_MODE=mock` for the network-free demo. For a separate API host, set `NEXT_PUBLIC_API_URL` to its origin and add the Vercel origin to `WEB_ORIGINS` as a comma-separated CORS allowlist.
 
 `MCP_MODE=mock` is the default. The entire demo works on localhost in mock mode and makes no Swiggy network calls. The mock adapter supplies the campus, four students, nearby restaurants and menus.
 

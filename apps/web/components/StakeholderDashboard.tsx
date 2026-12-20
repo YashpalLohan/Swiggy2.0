@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import RoleSwitcher from "./RoleSwitcher";
 
-const API=process.env.NEXT_PUBLIC_API_URL??"http://localhost:8000";
+const API=process.env.NEXT_PUBLIC_API_URL?.trim()||(process.env.NODE_ENV==="development"?"http://localhost:8000":"");
 type Batch={poolId:string;restaurantName:string;pickupList:string[];orderCount:number;dropPoint:string;gateMeetingTime:string;targetPickupTime:string;status:string;orders:any[];packingSlip:any[];prep:{status:string;extensionMinutes:number};savings:number};
 export default function StakeholderDashboard({role}:{role:"rider"|"restaurant"}){
   const [batches,setBatches]=useState<Batch[]>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState("");

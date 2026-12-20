@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import RoleSwitcher from "../components/RoleSwitcher";
 import { PITCH_STEPS } from "../content/pitch-steps";
 
-const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const API = process.env.NEXT_PUBLIC_API_URL?.trim() || (process.env.NODE_ENV === "development" ? "http://localhost:8000" : "");
 type Member = { id:string; name:string; upiHandle:string; diet:string; intentText:string; parsedIntent:any; status:string };
 type Restaurant = { id:string; name:string; cuisines:string[]; rating:number; etaMinutes:number; priceForTwo:number; menu:any[] };
 type Proposal = { restaurant:Restaurant; score:number; breakdown:Record<string,{fraction:number;weight:number;points:number}>; flags:string[]; reason:string };

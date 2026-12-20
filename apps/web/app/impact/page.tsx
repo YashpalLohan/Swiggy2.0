@@ -2,7 +2,7 @@
 import RoleSwitcher from "../../components/RoleSwitcher";
 import { useEffect, useMemo, useState } from "react";
 
-const API=process.env.NEXT_PUBLIC_API_URL??"http://localhost:8000";
+const API=process.env.NEXT_PUBLIC_API_URL?.trim()||(process.env.NODE_ENV==="development"?"http://localhost:8000":"");
 type Inputs={activeStudents:number;squadSharePct:number;soloOrdersPerStudent:number;squadOrdersPerStudent:number;poolRatePct:number;avgOrdersPerPooledDrop:number;avgBasket:number;soloDeliveryFee:number;pooledDeliveryFee:number;riderCostPerDrop:number;swiggyTakeRatePct:number;dineoutBookingsPerSquad:number;pilotCampuses:number;pilotCostPerCampus:number};
 const fallback:Inputs={activeStudents:12000,squadSharePct:35,soloOrdersPerStudent:2,squadOrdersPerStudent:3,poolRatePct:65,avgOrdersPerPooledDrop:3,avgBasket:250,soloDeliveryFee:35,pooledDeliveryFee:20,riderCostPerDrop:45,swiggyTakeRatePct:18,dineoutBookingsPerSquad:.6,pilotCampuses:3,pilotCostPerCampus:250000};
 const presets:Record<string,Partial<Inputs>>={
