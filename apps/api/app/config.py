@@ -26,7 +26,10 @@ class Settings:
     minimum_pool_orders: int = int(os.getenv("MINIMUM_POOL_ORDERS", "2"))
     mcp_access_token: str = os.getenv("MCP_ACCESS_TOKEN", "")
     mcp_redirect_uri: str = os.getenv("MCP_REDIRECT_URI", "http://localhost:8000/api/mcp/auth/callback")
-    database_url: str = os.getenv("DATABASE_URL", "sqlite:///./swiggy_squad.db")
+    database_url: str = os.getenv(
+        "DATABASE_URL",
+        "sqlite:////tmp/swiggy_squad.db" if os.getenv("VERCEL") == "1" else "sqlite:///./swiggy_squad.db",
+    )
     llm_provider: str = os.getenv("LLM_PROVIDER", "")
     llm_api_key: str = os.getenv("LLM_API_KEY", "")
     llm_base_url: str = os.getenv("LLM_BASE_URL", "")
