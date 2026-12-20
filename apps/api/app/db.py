@@ -1,9 +1,9 @@
 import json
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlmodel import Field, Session, SQLModel, create_engine, select, delete
+from .config import settings
 
 
 class StoredEvent(SQLModel, table=True):
@@ -15,7 +15,7 @@ class StoredEvent(SQLModel, table=True):
 
 
 def _make_engine():
-    url = os.getenv("DATABASE_URL", "sqlite:///./swiggy_squad.db")
+    url = settings.database_url
     connect_args = {"check_same_thread":False} if url.startswith("sqlite") else {}
     return create_engine(url, connect_args=connect_args)
 
