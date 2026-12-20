@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: swiggy-squad-api
+    runtime: python
+    rootDir: apps/api
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.11
+      - key: MCP_MODE
+        value: mock
+      - key: ALLOW_REAL_ORDERS
+        value: "false"
+      - key: WEB_ORIGINS
+        value: https://swiggy20-eight.vercel.app
